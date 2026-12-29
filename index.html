@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Diário de viagem</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<meta name="theme-color" content="#24363d">
+<meta name="claude:search" content="Aplicativo para anotar viagens de carro. A pessoa informa hora inicial, hora final, km rodados, preço da gasolina e consumo do carro, e vê o tempo de viagem e o custo do combustível, com histórico e totais.">
+<style>
+:root{--bg:#eef1f0;--card:#fff;--ink:#17252b;--mute:#566a72;--line:#c9d3d5;--road:#24363d;--sign:#f5c518;--onroad:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10191d;--card:#1a272d;--ink:#eaf0f1;--mute:#9db0b7;--line:#344950;--road:#070d0f}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10191d;--card:#1a272d;--ink:#eaf0f1;--mute:#9db0b7;--line:#344950;--road:#070d0f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+h1{font-size:1.5rem;margin:4px 0 14px}
+h2{font-size:1.1rem;margin:24px 0 8px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+label{font-size:.85rem;color:var(--mute);display:block}
+input{width:100%;margin-top:4px;padding:11px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);min-width:0}
+.full{grid-column:1/-1}
+.res{background:var(--road);color:var(--onroad);border-radius:12px;padding:16px;margin:16px 0;border-bottom:6px dashed var(--sign)}
+.res b{display:block;font-size:2rem;color:var(--sign);font-variant-numeric:tabular-nums}
+.res p{margin:8px 0 0;font-size:.95rem}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:13px;width:100%;background:var(--sign);color:#17252b;cursor:pointer}
+#msg{color:var(--mute);min-height:1.4em;margin:6px 0 0}
+li{display:flex;justify-content:space-between;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:10px 0}
+ul{list-style:none;padding:0;margin:0}
+li button{width:auto;background:none;color:var(--mute);border:1px solid var(--line);padding:6px 10px;font-weight:400}
+</style>
+</head>
+<body>
+<main>
+<h1>Diário de viagem</h1>
+<div class="g">
+<label class="full">Data<input id="data" type="date"></label>
+<label>Ida: hora inicial<input id="ini" type="time"></label>
+<label>Ida: hora final<input id="fim" type="time"></label>
+<div id="per" class="full"></div>
+<button type="button" id="mais" class="full">+ Adicionar horário de trabalho</button>
+<label>Volta: hora inicial<input id="vi" type="time"></label>
+<label>Volta: hora final<input id="vf" type="time"></label>
+<label>Km rodados<input id="km" inputmode="decimal" placeholder="120"></label>
+<label>Gasolina (R$ por litro)<input id="preco" inputmode="decimal" placeholder="6,00"></label>
+<label class="full">Consumo do carro (km por litro)<input id="cons" inputmode="decimal" placeholder="10"></label>
+<label class="full">Valor da hora trabalhada (R$)<input id="hora" inputmode="decimal" placeholder="25,00"></label>
+<label class="full">Valor da hora de viagem (R$)<input id="horav" inputmode="decimal" placeholder="20,00"></label>
+</div>
+<div class="res" aria-live="polite">
+Tempo de viagem (ida e volta)<b id="tempo">–</b>
+Horas de trabalho<b id="htrab">–</b>
+Gasto com gasolina<b id="custo">–</b>
+<p id="extra"></p>
+Valor das horas trabalhadas<b id="mao">–</b>
+Valor das horas de viagem<b id="via">–</b>
+Total da viagem<b id="soma">–</b>
+</div>
+<button id="salvar">Salvar viagem</button>
+<button id="cancelar" hidden style="margin-top:8px">Cancelar edição</button>
+<p id="msg" role="status"></p>
+<h2>Viagens salvas</h2>
+<p id="total"></p>
+<ul id="lista"></ul>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+const num=i=>{let s=$(i).value.trim();if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');const n=Number(s);return n>0?n:0};
+const rs=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+const n1=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:1});
+const hm=m=>Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min';
+let viagens=[],atual={},ed=null;
+const taxas=['preco','cons','hora','horav'];
+try{viagens=JSON.parse(localStorage.getItem('viagens'))||[];$('preco').value=localStorage.getItem('preco')||'';$('cons').value=localStorage.getItem('cons')||'';$('hora').value=localStorage.getItem('hora')||'';$('horav').value=localStorage.getItem('horav')||''}catch(e){}
+const d=new Date(),hoje=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);$('data').value=hoje;
+function periodos(){return [...document.querySelectorAll('.p')].map(p=>[...p.querySelectorAll('input')].map(i=>i.value))}
+function linha(a,b){
+  const p=document.createElement('div');p.className='g p';p.style.cssText='grid-template-columns:1fr 1fr 40px;gap:8px;margin-bottom:10px';
+  [['inicial',a],['final',b]].forEach(([n,v])=>{
+    const l=document.createElement('label'),i=document.createElement('input');
+    i.type='time';i.value=v||'';i.oninput=()=>{$('msg').textContent='';calc()};
+    l.append('Trabalho: hora '+n,i);p.append(l);
+  });
+  const r=document.createElement('button');r.type='button';r.textContent='✕';r.setAttribute('aria-label','Remover este horário');
+  r.style.cssText='align-self:end;height:46px;padding:0;background:none;color:var(--mute);border:1px solid var(--line)';
+  r.onclick=()=>{p.remove();if(!periodos().length)linha();calc()};
+  p.append(r);$('per').append(p);
+}
+function poe(l){$('per').textContent='';(l.length?l:[[]]).forEach(([a,b])=>linha(a,b))}
+function limpa(){
+  ed=null;poe([]);
+  ['ini','fim','vi','vf','km'].forEach(i=>$(i).value='');
+  taxas.forEach(i=>{try{$(i).value=localStorage.getItem(i)||''}catch(e){}});
+  $('data').value=hoje;$('salvar').textContent='Salvar viagem';$('cancelar').hidden=true;calc();
+}
+function editar(v){
+  ed=v;
+  const campos={data:v.data,ini:v.ini,fim:v.fim,vi:v.vi,vf:v.vf,km:String(v.km).replace('.',',')};
+  poe(v.per||[[v.wi,v.wf]]);
+  for(const i in campos)$(i).value=campos[i]||'';
+  taxas.forEach(i=>{if(v[i]!==undefined)$(i).value=v[i]});
+  $('salvar').textContent='Salvar alterações';$('cancelar').hidden=false;calc();
+  $('msg').textContent='Editando a viagem. Confira os campos e salve.';
+  scrollTo(0,0);
+}
+
+function calc(){
+  const a=$('ini').value,b=$('fim').value,km=num('km'),p=num('preco'),c=num('cons');
+  const min=t=>{const[h,m]=t.split(':');return h*60+ +m};
+  const dur=(x,y)=>x&&y?(min(y)-min(x)+1440)%1440:0;
+  const ida=dur(a,b),volta=dur($('vi').value,$('vf').value),w=periodos().reduce((s,[x,y])=>s+dur(x,y),0),t=ida+volta;
+  $('htrab').textContent=w?hm(w):'–';
+  const litros=km&&c?km/c:0,custo=litros*p;
+  const mao=w/60*num('hora'),via=t/60*num('horav');
+  $('via').textContent=via?rs(via):'–';
+  atual={data:$('data').value,ini:a,fim:b,t,km,custo,mao,via,ida,w,vi:$('vi').value,vf:$('vf').value};
+  $('mao').textContent=mao?rs(mao):'–';
+  $('soma').textContent=custo+mao+via?rs(custo+mao+via):'–';
+  $('tempo').textContent=t?hm(t):'–';
+  $('custo').textContent=custo?rs(custo):'–';
+  const x=[];
+  if(litros)x.push(n1(litros)+' litros');
+  if(custo)x.push(rs(custo/km)+' por km');
+  if(t&&km)x.push('média de '+n1(km/(t/60))+' km/h');
+  $('extra').textContent=x.join(', ');
+  taxas.forEach(i=>atual[i]=$(i).value);atual.per=periodos().filter(p=>p[0]||p[1]);
+  if(!ed)try{localStorage.setItem('preco',$('preco').value);localStorage.setItem('cons',$('cons').value);localStorage.setItem('hora',$('hora').value);localStorage.setItem('horav',$('horav').value)}catch(e){}
+}
+function guarda(){try{localStorage.setItem('viagens',JSON.stringify(viagens));return true}catch(e){return false}}
+function lista(){
+  const u=$('lista');u.textContent='';
+  viagens.forEach((v,i)=>{
+    const li=document.createElement('li'),s=document.createElement('span'),r=document.createElement('button');
+    s.textContent=v.data.split('-').reverse().join('/')+', ida '+v.ini+' às '+v.fim+(v.vi&&v.vf?', volta '+v.vi+' às '+v.vf:'')+': '+n1(v.km)+' km, viagem '+hm(v.t)+(v.w?', trabalhadas '+hm(v.w):'')+', gasolina '+rs(v.custo)+', trabalho '+rs(v.mao||0)+', viagem '+rs(v.via||0)+', total '+rs(v.custo+(v.mao||0)+(v.via||0));
+    r.textContent='Apagar';
+    r.onclick=()=>{if(r.textContent==='Apagar'){r.textContent='Confirmar';return}viagens.splice(i,1);guarda();lista();if(ed===v)limpa()};
+    const b=document.createElement('button');b.textContent='Editar';b.onclick=()=>editar(v);
+    li.append(s,b,r);u.append(li);
+  });
+  const soma=k=>viagens.reduce((s,v)=>s+(v[k]||0),0);
+  $('total').textContent=viagens.length?'Total: '+n1(soma('km'))+' km, '+hm(soma('t'))+', gasolina '+rs(soma('custo'))+', trabalho '+rs(soma('mao'))+', viagem '+rs(soma('via'))+', total '+rs(soma('custo')+soma('mao')+soma('via')):'Nenhuma viagem salva ainda.';
+}
+document.querySelectorAll('input').forEach(i=>i.oninput=()=>{$('msg').textContent='';calc()});
+$('salvar').onclick=()=>{
+  calc();
+  const meio=(x,y)=>!$(x).value!==!$(y).value;
+  if(!atual.data||!atual.ida||!atual.km||!atual.custo||periodos().some(([x,y])=>!x!==!y)||meio('vi','vf')){$('msg').textContent='Preencha data, ida, km, gasolina e consumo. Trabalho e volta precisam das duas horas.';return}
+  const pos=viagens.indexOf(ed);
+  if(pos<0)viagens.unshift(atual);else viagens[pos]=atual;
+  $('msg').textContent=guarda()?'Viagem salva.':'Viagem anotada, mas este navegador não permite guardar os dados.';
+  lista();limpa();
+};
+$('cancelar').onclick=()=>{limpa();$('msg').textContent='Edição cancelada.'};
+$('mais').onclick=()=>linha();
+poe([]);calc();lista();
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
